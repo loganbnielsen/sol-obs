@@ -24,15 +24,50 @@ export function traceparentOf(span: Span): string {
   return `00-${ctx.traceId}-${ctx.spanId}-${flags}`;
 }
 
-/** Consumer side: parse an inbound traceparent header back into a remote SpanContext. */
+const TRACEPARENT_HEADER = "traceparent";
+const HEX = /^[0-9a-fA-F]+$/;
+const ALL_ZERO = /^0+$/;
+
+function isHex(value: string, length: number): boolean {
+  return value.length === length && HEX.test(value);
+}
+
+/**
+ * Consumer side: parse an inbound W3C traceparent header back into a remote
+ * SpanContext. Malformed fields, the reserved-invalid version `ff`, and
+ * all-zero trace/span ids are rejected. Version `00` must have exactly its
+ * four fields; a future version may append fields, which are ignored here.
+ */
 export function extractTraceparent(value: string | undefined): SpanContext | undefined {
   if (!value) return undefined;
   const parts = value.split("-");
-  if (parts.length !== 4) return undefined;
-  const [, traceId, spanId, flags] = parts;
-  if (traceId.length !== 32 || spanId.length !== 16) return undefined;
-  // Only fall back to sampled (1) when the field genuinely failed to parse
-  // (NaN) -- never let a legitimate 0 (unsampled) fall through `|| 1`.
-  const parsedFlags = parseInt(flags, 16);
-  return { traceId, spanId, traceFlags: Number.isNaN(parsedFlags) ? 1 : parsedFlags, isRemote: true };
+  if (parts.length < 4) return undefined;
+  const [version, traceId, spanId, flags, ...rest] = parts;
+  if (!isHex(version, 2) || version.toLowerCase() === "ff") return undefined;
+  if (version === "00" && rest.length > 0) return undefined;
+  if (!isHex(traceId, 32) || ALL_ZERO.test(traceId)) return undefined;
+  if (!isHex(spanId, 16) || ALL_ZERO.test(spanId)) return undefined;
+  if (!isHex(flags, 2)) return undefined;
+  return { traceId, spanId, traceFlags: Number.parseInt(flags, 16), isRemote: true };
+}
+
+/** Producer side: replace every traceparent field (case-insensitively) with one. */
+export function injectTraceparent(
+  headers: readonly (readonly [string, string])[],
+  traceparent: string,
+): [string, string][] {
+  const injected: [string, string][] = [];
+  let inserted = false;
+  for (const [name, value] of headers) {
+    if (name.toLowerCase() === TRACEPARENT_HEADER) {
+      if (!inserted) {
+        injected.push([TRACEPARENT_HEADER, traceparent]);
+        inserted = true;
+      }
+    } else {
+      injected.push([name, value]);
+    }
+  }
+  if (!inserted) injected.push([TRACEPARENT_HEADER, traceparent]);
+  return injected;
 }
