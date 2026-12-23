@@ -22,9 +22,11 @@ npm install @sol-fab/obs
   `sol_svc_request_duration_seconds`), plus small helpers
   (`statusClassOf`, `routeLabel`, `httpMethodLabel`) that derive label
   values the same way the OCaml side does.
-- **`tracing.ts`** — `traceparentOf`/`extractTraceparent`, W3C `traceparent`
-  header formatting/parsing for transports OpenTelemetry has no official
-  carrier for (Kafka today; anything non-HTTP tomorrow).
+- **`tracing.ts`** — `traceparentOf`/`extractTraceparent`/`injectTraceparent`,
+  W3C `traceparent` header formatting, strict parsing (reserved-invalid
+  versions and all-zero ids are rejected), and case-insensitive header
+  replacement for transports OpenTelemetry has no official carrier for
+  (Kafka today; anything non-HTTP tomorrow).
 - **`loki.ts`** — `makeLokiPusher`, Sol's structured-log-to-Loki push shape.
 - **`identity.ts`** — `workloadIdentity`/`resourceAttributes`, Sol's semantic
   workload identity (DEC-064): the six `SOL_*` values the deployment layer

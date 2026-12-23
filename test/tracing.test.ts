@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { traceparentOf, extractTraceparent } from "../src/tracing.js";
+import { traceparentOf, extractTraceparent, injectTraceparent } from "../src/tracing.js";
 import type { Span } from "@opentelemetry/api";
 
 function fakeSpan(traceId: string, spanId: string, traceFlags: number): Span {
@@ -37,13 +37,47 @@ test("extractTraceparent treats a sampled trace correctly", () => {
   assert.equal(ctx!.traceFlags, 1);
 });
 
-test("extractTraceparent falls back to sampled only on a genuine parse failure", () => {
-  const ctx = extractTraceparent(`00-${TRACE_ID}-${SPAN_ID}-zz`);
-  assert.equal(ctx!.traceFlags, 1);
+test("extractTraceparent rejects reserved-invalid fields and ids", () => {
+  assert.equal(extractTraceparent(`00-${"0".repeat(32)}-${SPAN_ID}-01`), undefined);
+  assert.equal(extractTraceparent(`00-${TRACE_ID}-${"0".repeat(16)}-01`), undefined);
+  assert.equal(extractTraceparent(`ff-${TRACE_ID}-${SPAN_ID}-01`), undefined);
+  assert.equal(extractTraceparent(`00-${TRACE_ID}-${SPAN_ID}-zz`), undefined);
+  assert.equal(extractTraceparent(`00-${TRACE_ID.slice(0, 31)}-${SPAN_ID}-01`), undefined);
 });
 
 test("extractTraceparent rejects malformed input", () => {
   assert.equal(extractTraceparent(undefined), undefined);
   assert.equal(extractTraceparent("not-a-traceparent"), undefined);
   assert.equal(extractTraceparent(`00-short-${SPAN_ID}-01`), undefined);
+  assert.equal(extractTraceparent(`00-${TRACE_ID}-${SPAN_ID}-01-extra`), undefined);
+});
+
+test("extractTraceparent accepts a future version's fixed fields", () => {
+  const ctx = extractTraceparent(`01-${TRACE_ID}-${SPAN_ID}-01-extra`);
+  assert.ok(ctx);
+  assert.equal(ctx!.traceId, TRACE_ID);
+  assert.equal(ctx!.spanId, SPAN_ID);
+  assert.equal(ctx!.traceFlags, 1);
+});
+
+test("injectTraceparent replaces existing traceparent fields case-insensitively", () => {
+  const traceparent = `00-${TRACE_ID}-${SPAN_ID}-01`;
+  const headers: [string, string][] = [
+    ["Traceparent", "stale"],
+    ["x-other", "keep"],
+    ["traceparent", "stale-again"],
+  ];
+  assert.deepEqual(injectTraceparent(headers, traceparent), [
+    ["traceparent", traceparent],
+    ["x-other", "keep"],
+  ]);
+  assert.equal(headers[0][1], "stale");
+});
+
+test("injectTraceparent adds a traceparent when absent", () => {
+  const traceparent = `00-${TRACE_ID}-${SPAN_ID}-01`;
+  assert.deepEqual(injectTraceparent([["x-other", "keep"]], traceparent), [
+    ["x-other", "keep"],
+    ["traceparent", traceparent],
+  ]);
 });
